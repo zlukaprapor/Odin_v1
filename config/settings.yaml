@@ -1,0 +1,68 @@
+# Gerchik Signal Engine — базова конфігурація (ТЗ v3 §6.1). Усе [калібрується].
+# Одиниці: *_pct — відсотки (1.0 = 1%), *_frac — частки (0.002 = 0.2%), *_pips — піпси, *_points — пункти брокера.
+meta: {config_name: base, mode_default: paper, trace_level: full}
+paths:
+  data_dir: "/home/otk/.mt5/drive_c/Program Files/MetaTrader 5/MQL5/Files/"           # тека MQL5/Files (або її копія), де EA пише {SYMBOL}_{TF}.csv
+  db: ./store/engine.db
+  logs_dir: ./logs
+timeframes: {context: D1, levels: [D1, H1], pattern: M15}
+time: {mode: server, broker_gmt_offset_hours_info: 0}   # весь час серверний; EA: InpBrokerGMTOffsetHours=0 (§2.1)
+data: {barrier_timeout_sec: 20, debounce_ms: 700, retry_invalid_rows: 5, max_gap_bars: 4, d1_match_min_ratio: 0.995, freshness_max_sec: 5}
+pipeline: {stages_enabled: [S0]}      # S0 реалізований; S1+ додаються після «Прийняти етап» (§5.0)
+symbols:
+  EURUSD: {point_size: 0.00001, pip_size: 0.0001, digits: 5, round_step: 0.0050, sl_fixed_pips: 18}
+  GBPJPY: {point_size: 0.001,   pip_size: 0.01,   digits: 3, round_step: 0.50,   sl_fixed_pips: 25}
+  XAUUSD: {point_size: 0.01,    pip_size: 0.10,   digits: 2, round_step: 5.0,    sl_fixed_pips: 25}  # звірити з брокером
+atr: {n_days: 5, lookback_max: 15, para_hi: 2.0, para_lo: 0.333}
+levels:
+  fractal_k: {D1: 2, H1: 3}
+  eps_mode: atr_frac            # fixed_pips | atr_frac | points_legacy
+  eps_atr_frac: 0.03
+  eps_min_pips: 1.0
+  min_hits: 3
+  near_miss_eps_mult: 2.0
+  h1_weight: 0.5
+  round_bonus: 0.2
+  max_age_days: 730
+  max_strong_near_price: 5
+  weights: {trend_break: 3.0, mirror: 2.0, historical: 2.0, fb_formed: 1.5, limit: 1.0,
+            consolidation: 0.8, paranormal: 0.6, gap: 0.5, hits: 0.5, fb: 1.0, wick: 0.5}
+context:
+  trend: {fractal_k: 2}
+  gas_tank_min: 0.25
+  channel_min_stops: 6
+  space_min_stops: 4
+strategies:
+  enabled: [rebound]            # вмикати по одному (P7)
+  rebound:   {trend_rule: any, bsu_lookback_bars: 500, local_to_ref_max_stops: 1.0, require_ref: true,
+              block_on_squeeze: true, block_on_paranormal_bpu2: true, valid_bars: 3, skip_first_minutes: 0}
+  breakout:  {trend_rule: with, offset_pips: 1.5, impulse_bars: 3, impulse_fail: tighten}
+  fb_1bar:   {trend_rule: prefer_against, fb_max_depth_atr: 0.30, stop_order_offset_pips: 1.5}
+  fb_2bar:   {trend_rule: prefer_against, tol: 0.30}
+  fb_nbar:   {min_bars: 3, tol: 0.30}
+proximity_stops: 6
+risk:
+  sl_mode: fixed_pips           # percent | fixed_pips | atr_fraction
+  sl_frac: [0.001, 0.002]
+  luft_frac: 0.20
+  tech_offset_pips: 1.0
+  tech_tol: 0.20
+  tech_max_channel_frac: 0.20
+  sl_fallback: reject           # reject | use_calc
+  min_sl_spread_mult: 10
+  atr_to_stop_min_ratio: 5.0
+  rr_min: 3.0
+tp: {mode: fixed_rr, rr_target: 3.0, min_space_R: 4.0}
+manager: {breakeven: off, max_bars_open: 20, same_bar_policy: pessimistic, max_active_per_symbol: 1}
+costs: {slippage_pips: 0.2, extra_pips: 0.0}
+money:
+  daily_risk_pct: 1.0
+  trades_per_day: 4             # R_trade = 1.0/4 = 0.25 %
+  max_consecutive_losses: 3
+  week_limit_pct: 5.0
+  month_limit_pct: 10.0
+portfolio: {groups: {usd_group: [EURUSD, XAUUSD], jpy_group: [GBPJPY]}, max_group_risk_pct: 3.5}
+sessions:                       # час СЕРВЕРНИЙ
+  GBPJPY: {block_windows: ["21:00-01:00"]}
+ea: {risk_percent: 0.25, order_ack_timeout_min: 5, max_entry_drift_points: 150, max_spread_points: 300, max_decision_age_min: 90, required_version: "4"}   # risk_percent у ВІДСОТКАХ, як InpRiskPercent
+gate: {paper_min_days: 28, paper_min_trades: 40, ci_lower_min_r: -0.3, micro_live_risk_pct: 0.10}
