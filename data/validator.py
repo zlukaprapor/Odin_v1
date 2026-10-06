@@ -126,8 +126,9 @@ def validate_d1(d1: pd.DataFrame, symbol: str) -> ValidationReport:
     over = int((per_week > 5).sum())
     if over:
         rep.add("error", "D1_WEEK_COUNT", "Тижні з > 5 D1-барами у будні", over)
-    if per_week.size and (per_week == 5).mean() < 0.95:
-        rep.add("warn", "D1_WEEK_COUNT", f"Лише {(per_week == 5).mean():.0%} тижнів мають рівно 5 D1-барів", int((per_week != 5).sum()))
+    short = int((per_week < 5).sum())
+    if short:
+        rep.add("info", "D1_SHORT_WEEKS", "Тижні з < 5 D1-барами (свята); не помилка, якщо H1-даних у ці дні немає", short)
     return rep
 
 
@@ -143,6 +144,13 @@ def validate_symbol(data_dir, symbol: str, spec: SymbolSpec, d1_match_min: float
     out["D1"].issues += d1r.issues
     out["D1"].stats.update(d1r.stats)
     ratio, diff = compare_d1(data.d1, h1_to_d1(data.h1), tol=spec.point_size * 0.5)
+    # D1 має містити кожен день, за який є H1-дані (крім поточного, ще не закритого). Свята без H1 — не помилка.
+    h1_days = set(data.h1.index.floor("D"))
+    h1_days.discard(max(h1_days))
+    miss = sorted(h1_days - set(data.d1.index))
+    if miss:
+        out["D1"].add("error", "D1_MISSING", "Є дні з H1-даними, але без D1-бару", len(miss), miss[:5])
+    out["D1"].stats["d1_missing_days"] = len(miss)
     x = ValidationReport(symbol, "D1x")
     x.stats.update({"match_ratio": ratio, "mismatch_days": len(diff)})
     if ratio < d1_match_min:

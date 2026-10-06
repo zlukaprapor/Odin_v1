@@ -27,13 +27,17 @@ def main(argv=None) -> int:
     live = S0Live(cfg, resolve_path(a.data_dir or cfg.get("paths.data_dir")), store,
                   a.symbols.split(",") if a.symbols else list(cfg.symbols))
     print(f"S0 live: {live.symbols} · config {cfg.version} · Ctrl+C для виходу")
-    while True:
-        n = live.step()
-        if n:
-            print(f"оброблено барів: {n}", flush=True)
-        if a.once:
-            return 0
-        time.sleep(a.interval)
+    try:
+        while True:
+            n = live.step()
+            if n:
+                print(f"оброблено барів: {n}", flush=True)
+            if a.once:
+                return 0
+            time.sleep(a.interval)
+    except KeyboardInterrupt:
+        print("\nзупинено (Ctrl+C). Накопичені бари збережено; наступний запуск продовжить з того ж місця.")
+        return 0
 
 
 if __name__ == "__main__":

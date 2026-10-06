@@ -2,7 +2,7 @@
 # Одиниці: *_pct — відсотки (1.0 = 1%), *_frac — частки (0.002 = 0.2%), *_pips — піпси, *_points — пункти брокера.
 meta: {config_name: base, mode_default: paper, trace_level: full}
 paths:
-  data_dir: "/home/otk/.mt5/drive_c/Program Files/MetaTrader 5/MQL5/Files/"           # тека MQL5/Files (або її копія), де EA пише {SYMBOL}_{TF}.csv
+  data_dir: "/home/otk-laptop/.wine/drive_c/Program Files/MetaTrader 5/MQL5/Files/"           # тека MQL5/Files (або її копія), де EA пише {SYMBOL}_{TF}.csv
   db: ./store/engine.db
   logs_dir: ./logs
 timeframes: {context: D1, levels: [D1, H1], pattern: M15}

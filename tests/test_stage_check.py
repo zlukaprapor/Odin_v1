@@ -17,7 +17,7 @@ def _by(res):
     return {r.check_id: r for r in res}
 
 
-def _seed_live(cfg, data_dir, store, n=30, lag=1.2, tz=7200.0):
+def _seed_live(cfg, data_dir, store, n=30, lag=1.2, tz=7200.0, obs=25):
     feed, _, _ = build_feed(cfg, "EURUSD", data_dir, validate=False)
     sink = SqliteSink(store)
     pipe = Pipeline(cfg, sink, mode="paper", trace_level="full")
@@ -26,7 +26,7 @@ def _seed_live(cfg, data_dir, store, n=30, lag=1.2, tz=7200.0):
         pipe.process_bar("EURUSD", feed, t, meta={"lag_sec": 1.0})
     sink.flush()
     for tf in ("M15", "H1", "D1"):
-        for k in range(10):
+        for k in range(obs):
             store.execute("INSERT INTO file_obs(symbol,tf,mtime_epoch,seen_epoch,last_bar_time,n_bars,delta_sec) VALUES('EURUSD',?,?,?,?,?,?)",
                           (tf, 0, 0, "x", 1, tz + lag))
     store.commit()
@@ -98,3 +98,20 @@ def test_cli_exit_codes(cfg, data_dir, tmp_path, capsys):
     p = csv_path(bad, "EURUSD", "D1"); L = p.read_text().splitlines()
     p.write_text("\n".join([L[0]] + [x.replace("T00:00", "T03:00") for x in L[1:]]) + "\n")
     assert stage_check.main(["S0", "--symbol", "EURUSD", "--data-dir", str(bad), "--db", str(db), "--no-color"]) == 1
+
+
+def test_freshness_single_outlier_does_not_fail_but_stable_slowness_does(cfg, data_dir):
+    st = Store(":memory:")
+    _seed_live(cfg, data_dir, st)
+    st.execute("UPDATE file_obs SET delta_sec=delta_sec+14 WHERE id=(SELECT MAX(id) FROM file_obs WHERE tf='M15')")   # один пік +14 с
+    st.commit()
+    assert _by(run_stage("S0", cfg, data_dir, st, ["EURUSD"]))["s0.fresh"].status == "PASS"
+    st2 = Store(":memory:")
+    _seed_live(cfg, data_dir, st2, lag=9.0)
+    assert _by(run_stage("S0", cfg, data_dir, st2, ["EURUSD"]))["s0.fresh"].status == "FAIL"
+
+
+def test_freshness_pending_with_few_observations(cfg, data_dir):
+    st = Store(":memory:")
+    _seed_live(cfg, data_dir, st, obs=7)
+    assert _by(run_stage("S0", cfg, data_dir, st, ["EURUSD"]))["s0.fresh"].status == "PENDING"

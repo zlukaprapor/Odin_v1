@@ -18,10 +18,10 @@ from store.events import MemorySink
 
 # --- повний перелік з §7.0: (id, назва, тип, критерій) ---
 CHECKLISTS: dict[str, list[tuple]] = {
-    "S0": [("s0.fresh", "Свіжість CSV", "A", "після закриття M15/H1/D1-бару файл оновлено ≤ 5 с (mtime)"),
+    "S0": [("s0.fresh", "Свіжість CSV", "A", "після закриття M15/H1/D1-бару файл оновлено ≤ 5 с (mtime) у 90% випадків; потрібно ≥20 вимірів M15, ≥5 H1, ≥2 D1"),
            ("s0.time", "Серверний час", "A", "усі D1-бари мають 00:00 (офсет EA = 0)"),
            ("s0.d1x", "D1 з EA ↔ агрегація H1", "A", "OHLC збігаються ≥ 99.5% днів; розбіжності перелічено"),
-           ("s0.d1w", "D1 на тиждень", "A", "5 (або неділя злита)"),
+           ("s0.d1w", "D1 на тиждень", "A", "не більше 5 (неділя злита); жодного дня з H1-даними без D1; короткі святкові тижні — норма"),
            ("s0.valid", "digits/OHLC/монотонність", "A", "0 порушень"),
            ("s0.barrier", "Бар-бар'єр", "A", "20 живих M15-барів поспіль без DATA_LAG"),
            ("s0.restart", "Рестарт", "A", "після перезапуску bar_trace останніх 10 барів ідентичний")],
@@ -75,22 +75,28 @@ def _meta(stage, cid):
 
 
 # ---------------- реалізації S0 ----------------
+MIN_OBS = {"M15": 20, "H1": 5, "D1": 2}      # мінімум вимірів, щоб робити висновок (H1 — раз на годину, D1 — раз на добу)
+FRESH_QUANTILE = 0.90                          # частка оновлень, що мають вкластися в ліміт
+
+
 def _fresh(cfg: Config, store, symbols, days: float) -> CheckResult:
     _, name, kind, crit = _meta("S0", "s0.fresh")
     lim = cfg.get("data.freshness_max_sec", 5)
     per, st = [], []
     for sym in symbols:
         for tf in ("M15", "H1", "D1"):
-            rows = store.query("SELECT delta_sec FROM file_obs WHERE symbol=? AND tf=? ORDER BY id DESC LIMIT 200", (sym, tf))
-            if len(rows) < 3:
-                per.append(f"{sym} {tf}: {len(rows)} спостережень"); st.append("PENDING"); continue
+            rows = store.query("SELECT delta_sec FROM file_obs WHERE symbol=? AND tf=? ORDER BY id DESC LIMIT 300", (sym, tf))
+            if len(rows) < MIN_OBS[tf]:
+                per.append(f"{sym} {tf}: {len(rows)} з {MIN_OBS[tf]} потрібних вимірів — чекаємо"); st.append("PENDING"); continue
             d = np.array([r[0] for r in rows])
             k = round(float(np.median(d)) / 900.0) * 900.0     # різниця поясів локального годинника й сервера (кратна 15 хв)
             lag = d - k
-            mx = float(lag.max())
-            per.append(f"{sym} {tf}: max {mx:.1f}с, медіана {float(np.median(lag)):.1f}с (зсув годинників {k / 3600:+.2f}г, n={len(d)})")
-            st.append("PASS" if mx <= lim else "FAIL")
-    return CheckResult("s0.fresh", name, kind, _worst(st), value="; ".join(per[:3]), threshold=f"≤ {lim} с", detail="\n".join(per))
+            p90 = float(np.quantile(lag, FRESH_QUANTILE))
+            per.append(f"{sym} {tf}: {FRESH_QUANTILE:.0%} оновлень ≤ {p90:.1f}с, медіана {float(np.median(lag)):.1f}с, "
+                       f"максимум {float(lag.max()):.1f}с (зсув годинників {k / 3600:+.2f}г, n={len(d)})")
+            st.append("PASS" if p90 <= lim else "FAIL")
+    return CheckResult("s0.fresh", name, kind, _worst(st), value="; ".join(per[:3]),
+                       threshold=f"{FRESH_QUANTILE:.0%} оновлень ≤ {lim} с", detail="\n".join(per))
 
 
 def _validation_checks(cfg: Config, data_dir, symbols) -> list[CheckResult]:
@@ -112,11 +118,12 @@ def _validation_checks(cfg: Config, data_dir, symbols) -> list[CheckResult]:
         out["s0.d1x"][0].append("PASS" if x.ok else "FAIL")
         out["s0.d1x"][1].append(f"{sym}: збіг {ratio:.2%}, розбіжних днів {x.stats['mismatch_days']}")
         w = d1.stats
-        over = any(i.code == "D1_WEEK_COUNT" and i.level == "error" for i in d1.issues)
-        share = (w.get("d1_weeks_5", 0) / w["d1_weeks_total"]) if w.get("d1_weeks_total") else 0
-        ok = (not over) and share >= 0.95
-        out["s0.d1w"][0].append("PASS" if ok else "FAIL")
-        out["s0.d1w"][1].append(f"{sym}: розподіл {w.get('d1_per_week')}, тижнів з 5 барами {share:.0%}")
+        bad = [i for i in d1.issues if i.level == "error" and i.code in ("D1_WEEK_COUNT", "D1_MISSING")]
+        short = sum(i.count for i in d1.issues if i.code == "D1_SHORT_WEEKS")
+        out["s0.d1w"][0].append("FAIL" if bad else "PASS")
+        txt = "; ".join(f"{i.code}×{i.count} (напр. {', '.join(i.examples[:2])})" for i in bad)
+        out["s0.d1w"][1].append(f"{sym}: розподіл {w.get('d1_per_week')} · " +
+                                (txt if bad else f"пропущених днів 0, тижнів >5 барів 0; коротких (свята) тижнів: {short} — норма"))
         errs = [i for r in rep.values() for i in r.issues if i.level == "error" and i.code in
                 ("OHLC_INVALID", "TIME_DUPLICATE", "TIME_NOT_MONOTONIC", "PRICE_DIGITS")]
         out["s0.valid"][0].append("FAIL" if errs else "PASS")

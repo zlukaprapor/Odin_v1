@@ -94,3 +94,18 @@ def test_sunday_merge(cfg, tmp_path):
     assert merged.loc[mon, "close"] == d1.loc[mon, "close"]
     rep = validate_symbol(tmp_path, "EURUSD", SPEC)           # Sunday-бари не є помилкою; D1(EA) = H1-агрегація
     assert codes(rep) == set() and rep["D1x"].stats["match_ratio"] == 1.0
+
+
+def test_missing_d1_day_is_error_but_holiday_week_is_not(d):
+    import pandas as pd
+    p = csv_path(d, "EURUSD", "D1")
+    L = p.read_text().splitlines()
+    p.write_text("\n".join(L[:8] + L[9:]) + "\n")                  # вилучили один D1-день, H1 за нього є
+    assert "D1_MISSING" in codes(validate_symbol(d, "EURUSD", SPEC))
+    # свято: прибрати день і з H1/M15 → помилки немає
+    day = L[8].split(",")[0][:10]
+    for tf in ("M15", "H1", "D1"):
+        q = csv_path(d, "EURUSD", tf)
+        rows = [x for x in q.read_text().splitlines() if not x.startswith(day)]
+        q.write_text("\n".join(rows) + "\n")
+    assert "D1_MISSING" not in codes(validate_symbol(d, "EURUSD", SPEC))

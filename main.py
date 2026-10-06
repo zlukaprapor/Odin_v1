@@ -12,9 +12,12 @@ def main():
     if len(sys.argv) < 2 or sys.argv[1] not in {*CMDS, "dashboard"}:
         print(__doc__); return 2
     cmd, rest = sys.argv[1], sys.argv[2:]
-    if cmd == "dashboard":
-        return subprocess.call([sys.executable, "-m", "streamlit", "run", "dashboard/app.py", *rest])
-    return subprocess.call([sys.executable, "-m", CMDS[cmd], *rest])
+    args = [sys.executable, "-m", "streamlit", "run", "dashboard/app.py", *rest] if cmd == "dashboard" \
+        else [sys.executable, "-m", CMDS[cmd], *rest]
+    try:
+        return subprocess.call(args)
+    except KeyboardInterrupt:
+        return 0
 
 
 if __name__ == "__main__":
