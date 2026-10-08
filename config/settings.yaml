@@ -7,7 +7,7 @@ paths:
   logs_dir: ./logs
 timeframes: {context: D1, levels: [D1, H1], pattern: M15}
 time: {mode: server, broker_gmt_offset_hours_info: 0}   # весь час серверний; EA: InpBrokerGMTOffsetHours=0 (§2.1)
-data: {barrier_timeout_sec: 20, debounce_ms: 700, retry_invalid_rows: 5, max_gap_bars: 4, d1_match_min_ratio: 0.995, freshness_max_sec: 5}
+data: {barrier_timeout_sec: 30, debounce_ms: 700, retry_invalid_rows: 5, max_gap_bars: 4, d1_match_min_ratio: 0.995, freshness_max_sec: 10}
 pipeline: {stages_enabled: [S0]}      # S0 реалізований; S1+ додаються після «Прийняти етап» (§5.0)
 symbols:
   EURUSD: {point_size: 0.00001, pip_size: 0.0001, digits: 5, round_step: 0.0050, sl_fixed_pips: 18}

@@ -115,3 +115,15 @@ def test_freshness_pending_with_few_observations(cfg, data_dir):
     st = Store(":memory:")
     _seed_live(cfg, data_dir, st, obs=7)
     assert _by(run_stage("S0", cfg, data_dir, st, ["EURUSD"]))["s0.fresh"].status == "PENDING"
+
+
+def test_freshness_market_breaks_excluded_but_frequent_gaps_fail(cfg, data_dir):
+    st = Store(":memory:")
+    _seed_live(cfg, data_dir, st, obs=40)
+    st.execute("UPDATE file_obs SET delta_sec=delta_sec+7200 WHERE id IN (SELECT id FROM file_obs WHERE tf='H1' LIMIT 3)")   # 3 розриви з 40
+    st.commit()
+    r = _by(run_stage("S0", cfg, data_dir, st, ["EURUSD"]))["s0.fresh"]
+    assert r.status == "PASS" and "розривів/збоїв" in r.detail
+    st.execute("UPDATE file_obs SET delta_sec=delta_sec+7200 WHERE id IN (SELECT id FROM file_obs WHERE tf='H1' LIMIT 20)")  # 50% — це вже системна проблема
+    st.commit()
+    assert _by(run_stage("S0", cfg, data_dir, st, ["EURUSD"]))["s0.fresh"].status == "FAIL"

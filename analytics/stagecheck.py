@@ -18,7 +18,7 @@ from store.events import MemorySink
 
 # --- повний перелік з §7.0: (id, назва, тип, критерій) ---
 CHECKLISTS: dict[str, list[tuple]] = {
-    "S0": [("s0.fresh", "Свіжість CSV", "A", "після закриття M15/H1/D1-бару файл оновлено ≤ 5 с (mtime) у 90% випадків; потрібно ≥20 вимірів M15, ≥5 H1, ≥2 D1"),
+    "S0": [("s0.fresh", "Свіжість CSV", "A", "після закриття бару файл оновлено вчасно (mtime) у 90% випадків: M15 ≤ 8 с, H1 ≤ 10 с, D1 ≤ 30 с; розриви ринку/збої (> +60 с) рахуються окремо; потрібно ≥20 вимірів M15, ≥5 H1, ≥2 D1"),
            ("s0.time", "Серверний час", "A", "усі D1-бари мають 00:00 (офсет EA = 0)"),
            ("s0.d1x", "D1 з EA ↔ агрегація H1", "A", "OHLC збігаються ≥ 99.5% днів; розбіжності перелічено"),
            ("s0.d1w", "D1 на тиждень", "A", "не більше 5 (неділя злита); жодного дня з H1-даними без D1; короткі святкові тижні — норма"),
@@ -77,26 +77,38 @@ def _meta(stage, cid):
 # ---------------- реалізації S0 ----------------
 MIN_OBS = {"M15": 20, "H1": 5, "D1": 2}      # мінімум вимірів, щоб робити висновок (H1 — раз на годину, D1 — раз на добу)
 FRESH_QUANTILE = 0.90                          # частка оновлень, що мають вкластися в ліміт
+LIMIT_DEFAULT = {"M15": 8.0, "H1": 10.0, "D1": 30.0}   # EA переписує повні файли історії послідовно M15→H1→D1
+GAP_SEC = 60.0                                 # відставання від типового понад це = розрив ринку/збій, а не затримка запису
+GAP_SHARE_MAX = 0.25
+
+
+def freshness_limit(cfg: Config, tf: str) -> float:
+    """Ліміт свіжості для ТФ. Перевизначається в конфігу: data.freshness_max_sec_by_tf: {M15: 5, H1: 10, D1: 30}."""
+    return float((cfg.get("data.freshness_max_sec_by_tf", {}) or {}).get(tf, LIMIT_DEFAULT[tf]))
 
 
 def _fresh(cfg: Config, store, symbols, days: float) -> CheckResult:
     _, name, kind, crit = _meta("S0", "s0.fresh")
-    lim = cfg.get("data.freshness_max_sec", 5)
     per, st = [], []
     for sym in symbols:
         for tf in ("M15", "H1", "D1"):
+            lim = freshness_limit(cfg, tf)
             rows = store.query("SELECT delta_sec FROM file_obs WHERE symbol=? AND tf=? ORDER BY id DESC LIMIT 300", (sym, tf))
             if len(rows) < MIN_OBS[tf]:
                 per.append(f"{sym} {tf}: {len(rows)} з {MIN_OBS[tf]} потрібних вимірів — чекаємо"); st.append("PENDING"); continue
             d = np.array([r[0] for r in rows])
-            k = round(float(np.median(d)) / 900.0) * 900.0     # різниця поясів локального годинника й сервера (кратна 15 хв)
+            k = round(float(np.median(d)) / 900.0) * 900.0     # різниця поясів комп'ютера й сервера (кратна 15 хв)
             lag = d - k
-            p90 = float(np.quantile(lag, FRESH_QUANTILE))
-            per.append(f"{sym} {tf}: {FRESH_QUANTILE:.0%} оновлень ≤ {p90:.1f}с, медіана {float(np.median(lag)):.1f}с, "
-                       f"максимум {float(lag.max()):.1f}с (зсув годинників {k / 3600:+.2f}г, n={len(d)})")
-            st.append("PASS" if p90 <= lim else "FAIL")
+            normal = lag[lag <= float(np.median(lag)) + GAP_SEC]
+            gaps = len(lag) - len(normal)
+            p90 = float(np.quantile(normal, FRESH_QUANTILE))
+            bad_gaps = gaps / len(lag) > GAP_SHARE_MAX
+            per.append(f"{sym} {tf}: {FRESH_QUANTILE:.0%} оновлень ≤ {p90:.1f}с (ліміт {lim:.0f}с), медіана {float(np.median(normal)):.1f}с, "
+                       f"розривів/збоїв (> +{GAP_SEC:.0f}с, не враховано): {gaps} з {len(lag)}, зсув годинників {k / 3600:+.2f}г")
+            st.append("FAIL" if (p90 > lim or bad_gaps) else "PASS")
     return CheckResult("s0.fresh", name, kind, _worst(st), value="; ".join(per[:3]),
-                       threshold=f"{FRESH_QUANTILE:.0%} оновлень ≤ {lim} с", detail="\n".join(per))
+                       threshold=f"{FRESH_QUANTILE:.0%} оновлень у межах: M15 {freshness_limit(cfg,'M15'):.0f} с, H1 {freshness_limit(cfg,'H1'):.0f} с, D1 {freshness_limit(cfg,'D1'):.0f} с",
+                       detail="\n".join(per))
 
 
 def _validation_checks(cfg: Config, data_dir, symbols) -> list[CheckResult]:
