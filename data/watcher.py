@@ -13,7 +13,7 @@ from data.barrier import barrier_check
 from data.feed import HistoryFeed
 from data.loader import DataError, csv_path, read_csv
 from data.resample import merge_sunday_into_monday
-from pipeline.pipeline import Pipeline
+from pipeline.pipeline import Pipeline, accepted_next_from_store, effective_stages
 from store.events import MultiSink, SqliteSink
 
 TFS = ("M15", "H1", "D1")
@@ -73,6 +73,7 @@ class S0Live:
 
     def step(self, now: float | None = None) -> int:
         now = time.time() if now is None else now
+        self.pipe.stages = effective_stages(self.cfg, accepted_next_from_store(self.store))
         done = 0
         for sym in self.symbols:
             self._refresh(sym, now)

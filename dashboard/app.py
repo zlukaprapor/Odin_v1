@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import streamlit as st
 
 from core.config import ALL_STAGES, load_config
-from dashboard.pages import overview, s0_data
+from dashboard.pages import overview, s0_data, s1_levels
 from dashboard.stages import STAGE_INFO, render_stage_tab
 from pipeline.pipeline import IMPLEMENTED_STAGES
 from tools.common import resolve_config, resolve_path
@@ -31,7 +31,7 @@ def main():
         overview.render(ctx)
     for tab, stage in zip(tabs[1:], ALL_STAGES):
         with tab:
-            render_stage_tab(stage, ctx, widgets=s0_data.widgets if stage == "S0" else None)
+            render_stage_tab(stage, ctx, widgets={"S0": s0_data.widgets, "S1": s1_levels.widgets}.get(stage))
 
 
 main()

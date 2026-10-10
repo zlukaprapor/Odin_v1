@@ -1,10 +1,10 @@
-"""Єдина точка входу:  python main.py <replay|live|console|explain|check|dashboard|synth> [args]"""
+"""Єдина точка входу:  python main.py <replay|live|console|explain|levels|check|dashboard|synth> [args]"""
 import subprocess
 import sys
 
 CMDS = {
     "replay": "tools.replay_cli", "live": "tools.s0_live", "console": "tools.live_console",
-    "explain": "tools.explain", "check": "tools.stage_check", "synth": "tools.make_synth_data",
+    "explain": "tools.explain", "levels": "tools.levels_cli", "check": "tools.stage_check", "synth": "tools.make_synth_data",
 }
 
 

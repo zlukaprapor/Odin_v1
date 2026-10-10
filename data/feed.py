@@ -12,6 +12,16 @@ S = 10**9
 NS_TF = {tf: TF_SECONDS[tf] * S for tf in TF_SECONDS}
 
 
+@dataclass
+class BarArrays:
+    ns: np.ndarray
+    o: np.ndarray
+    h: np.ndarray
+    l: np.ndarray
+    c: np.ndarray
+    tf_ns: int
+
+
 class HistoryFeed:
     def __init__(self, m15: pd.DataFrame, h1: pd.DataFrame, d1: pd.DataFrame):
         self.df = {"M15": m15, "H1": h1, "D1": d1}
@@ -24,6 +34,15 @@ class HistoryFeed:
 
     def __len__(self):
         return len(self.df["M15"])
+
+    def arrays(self, tf: str) -> "BarArrays":
+        """numpy-масиви ТФ (кешуються на feed)."""
+        cache = self.__dict__.setdefault("_arr", {})
+        if tf not in cache:
+            d = self.df[tf]
+            cache[tf] = BarArrays(self.ns[tf], d["open"].to_numpy(float), d["high"].to_numpy(float),
+                                  d["low"].to_numpy(float), d["close"].to_numpy(float), NS_TF[tf])
+        return cache[tf]
 
     def pos(self, t) -> int:
         """Індекс M15-бару з часом відкриття t."""

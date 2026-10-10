@@ -14,7 +14,7 @@ from data.feed import HistoryFeed
 from store.events import BarTrace, Event
 
 FUNNEL_KEYS = ["bars", "near_level", "candidates", "trend_zone", "atr_gas", "sl_rr", "orders", "fills", "trades", "tp_sl"]
-IMPLEMENTED_STAGES = ["S0"]          # S1+ додаються по мірі реалізації етапів
+IMPLEMENTED_STAGES = ["S0", "S1"]    # S2+ додаються по мірі реалізації етапів
 STAGE_TITLES = {"S0": "DATA", "S1": "LEVELS", "S2": "CTX", "S3": "SETUP", "S4": "PAPER", "S5": "RISK",
                 "S6": "LIVE", "S7": "PATTERNS", "S8": "CALIB"}
 
@@ -29,6 +29,19 @@ class ModuleResult:
     inputs: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)
     funnel: dict = field(default_factory=dict)      # внесок у воронку (S1+)
+    level_rows: list = field(default_factory=list)  # S1: змінені рівні (для таблиці levels)
+    level_events: list = field(default_factory=list)  # S1: події рівнів (level_events)
+
+
+@dataclass
+class StageCtx:
+    symbol: str
+    view: object
+    barrier: object
+    spec: object
+    cfg: Config
+    state: dict                       # кеші між барами (виводяться з даних ≤ t; результат від них не залежить)
+    persist: bool
 
 
 @dataclass
@@ -38,6 +51,16 @@ class BarResult:
     funnel: dict
     htf_stale: bool
     order_allowed: bool               # у live наказ не пишемо при htf_stale (§2.1)
+
+
+def accepted_next_from_store(store) -> list[str]:
+    """Етапи, дозволені кнопкою «Прийняти етап» (runtime_flags.accepted_next)."""
+    import json
+    try:
+        rows = store.query("SELECT value FROM runtime_flags WHERE key='accepted_next'")
+        return json.loads(rows[0][0]) if rows else []
+    except Exception:
+        return []
 
 
 def effective_stages(cfg: Config, accepted_next: list[str] | None = None) -> list[str]:
@@ -76,7 +99,12 @@ def s0_data(view, barrier, spec, cfg: Config) -> ModuleResult:
     return ModuleResult("S0", "DATA", "ok", None, "", inputs, checks)
 
 
-STAGE_MODULES = {"S0": s0_data}      # S1..: сюди реєструються модулі наступних етапів (ctx → ModuleResult)
+def _s1(ctx: StageCtx) -> ModuleResult:
+    from levels.stage import s1_levels
+    return s1_levels(ctx)
+
+
+STAGE_MODULES = {"S0": lambda ctx: s0_data(ctx.view, ctx.barrier, ctx.spec, ctx.cfg), "S1": _s1}
 
 
 class Pipeline:
@@ -86,6 +114,7 @@ class Pipeline:
         self.trace_level = trace_level or cfg.trace_level
         self.stages = stages or effective_stages(cfg)
         self.clock = clock          # None → симульований годинник = час закриття бару (детермінізм replay)
+        self.state: dict = {}
 
     def process_bar(self, symbol: str, feed: HistoryFeed, t, meta: dict | None = None) -> BarResult:
         i = feed.pos(t)
@@ -101,7 +130,9 @@ class Pipeline:
             fn = STAGE_MODULES.get(st)
             if fn is None:
                 continue
-            res = fn(view, barrier, spec, self.cfg)
+            res = fn(StageCtx(symbol, view, barrier, spec, self.cfg, self.state, getattr(self.sink, "wants_levels", False)))
+            if res.level_rows or res.level_events:
+                self.sink.level_updates(self.variant, symbol, res.level_rows, res.level_events)
             results.append(res)
             if res.result in ("error", "rejected"):
                 break                                      # воронка обривається на першому відсіві

@@ -71,7 +71,29 @@ class Store:
             self.con.execute("PRAGMA journal_mode=WAL")
             self.con.execute("PRAGMA synchronous=NORMAL")
         self.con.executescript(DDL)
+        self._migrate()
         self.con.execute("INSERT OR REPLACE INTO schema_meta VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
+        self.con.commit()
+
+    MIGRATIONS = [  # (таблиця, колонка, тип) — додаються до існуючих БД без втрати даних
+        ("levels", "uid", "TEXT"), ("levels", "origin_bar", "TEXT"), ("levels", "ended_bar", "TEXT"),
+        ("levels", "kind", "TEXT"), ("levels", "tags", "TEXT"),
+        ("level_events", "level_uid", "TEXT"), ("level_events", "layer", "TEXT"),
+    ]
+    INDEXES = [
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_levels_uid ON levels(variant, symbol, uid)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_level_events ON level_events(variant, symbol, level_uid, bar_time, event)",
+        "CREATE INDEX IF NOT EXISTS ix_levels_sym ON levels(symbol, layer, status)",
+        "CREATE INDEX IF NOT EXISTS ix_level_events_t ON level_events(symbol, bar_time)",
+    ]
+
+    def _migrate(self):
+        for table, col, typ in self.MIGRATIONS:
+            cols = {r[1] for r in self.con.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                self.con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        for ddl in self.INDEXES:
+            self.con.execute(ddl)
         self.con.commit()
 
     def execute(self, sql, params=()):

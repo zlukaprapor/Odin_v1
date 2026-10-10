@@ -198,6 +198,35 @@ def _pt(s):
     return parse_bar_time(s)
 
 
+def _s1_checks(cfg: Config, store, data_dir, symbols) -> dict:
+    from levels.params import LevelParams
+    from levels.verify import batch_vs_incremental, future_events, sliced_feed
+    res = {}
+    fut_st, fut_det, bat_st, bat_det = [], [], [], []
+    for sym in symbols:
+        try:
+            feed, _, _ = build_feed(cfg, sym, data_dir, validate=False)
+        except DataError as e:
+            fut_st.append("FAIL"); bat_st.append("FAIL"); fut_det.append(f"{sym}: {e}"); bat_det.append(f"{sym}: {e}")
+            continue
+        bad = future_events(store, sym, feed)
+        days = store.query("SELECT COUNT(DISTINCT substr(bar_time,1,10)) FROM bar_trace WHERE symbol=? AND mode IN ('paper','live') "
+                           "AND last_module LIKE 'S1.%'", (sym,))[0][0]
+        if bad:
+            fut_st.append("FAIL"); fut_det += bad
+        elif days < 3:
+            fut_st.append("PENDING"); fut_det.append(f"{sym}: живих діб із S1: {days} з 3 (подій з майбутнього немає)")
+        else:
+            fut_st.append("PASS"); fut_det.append(f"{sym}: {days} діб, подій з майбутнього 0")
+        P = LevelParams.from_config(cfg, sym)
+        ok, det = batch_vs_incremental(sliced_feed(feed), P)
+        bat_st.append("PASS" if ok else "FAIL"); bat_det.append(f"{sym}: {det}")
+    for cid, st, det in (("s1.future", fut_st, fut_det), ("s1.batch", bat_st, bat_det)):
+        _, name, kind, crit = _meta("S1", cid)
+        res[cid] = CheckResult(cid, name, kind, _worst(st), det[0] if det else "", crit, "\n".join(det))
+    return res
+
+
 def run_stage(stage: str, cfg: Config, data_dir, store, symbols=None, days: float = 3) -> list[CheckResult]:
     symbols = symbols or list(cfg.symbols)
     if stage not in IMPLEMENTED_STAGES:
@@ -209,12 +238,18 @@ def run_stage(stage: str, cfg: Config, data_dir, store, symbols=None, days: floa
             results[r.check_id] = r
         results["s0.barrier"] = _barrier(cfg, store, symbols)
         results["s0.restart"] = _restart(cfg, store, data_dir, symbols)
+    if stage == "S1":
+        results.update(_s1_checks(cfg, store, data_dir, symbols))
     out = []
     for cid, name, kind, crit in CHECKLISTS[stage]:
         r = results.get(cid)
         if r is None:                      # ручна перевірка → беремо відмітку власника
             row = store.query("SELECT status, note FROM stage_checks WHERE stage=? AND check_id=?", (stage, cid))
-            r = CheckResult(cid, name, kind, (row[0][0] if row else "MANUAL"), "", crit, row[0][1] if row else "")
+            val = ""
+            if cid == "s1.labels":
+                cnt = {x[0]: x[1] for x in store.query("SELECT symbol, COUNT(*) FROM labels WHERE target_type='level' AND label IN ('true','false') GROUP BY symbol")}
+                val = ", ".join(f"{s_}: {cnt.get(s_, 0)}" for s_ in symbols) + " розмічених рівнів (потрібно ≥ 50 на символ)"
+            r = CheckResult(cid, name, kind, (row[0][0] if row else "MANUAL"), val, crit, row[0][1] if row else "")
         out.append(r)
     return out
 

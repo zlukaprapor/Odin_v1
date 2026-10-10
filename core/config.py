@@ -103,9 +103,21 @@ def validate(raw: dict) -> list[str]:
     return errors
 
 
-def load_config(path: str | Path) -> Config:
+DEFAULTS_PATH = Path(__file__).resolve().parent.parent / "config" / "defaults.yaml"
+
+
+def deep_merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_config(path: str | Path, defaults: str | Path | None = DEFAULTS_PATH) -> Config:
     p = Path(path)
     raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if defaults and Path(defaults).exists() and isinstance(raw, dict):
+        raw = deep_merge(yaml.safe_load(Path(defaults).read_text(encoding="utf-8")) or {}, raw)
     errs = validate(raw)
     if errs:
         raise ConfigError(f"{p}: " + "; ".join(errs))

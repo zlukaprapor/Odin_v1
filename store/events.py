@@ -58,9 +58,14 @@ def _dumps(x) -> str:
 
 
 class MemorySink:
+    wants_levels = False                     # explain не накопичує історію змін рівнів
+
     def __init__(self):
         self.events: list[Event] = []
         self.traces: list[BarTrace] = []
+
+    def level_updates(self, variant, symbol, rows, events):
+        pass
 
     def emit(self, e: Event):
         self.events.append(e)
@@ -72,11 +77,32 @@ class MemorySink:
         pass
 
 
+_LV_SQL = ("INSERT INTO levels(variant,symbol,uid,layer,price,type,sigma,hits,created_bar,origin_bar,ended_bar,status,kind,tags,features_json) "
+           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(variant,symbol,uid) DO UPDATE SET price=excluded.price,"
+           "type=excluded.type,sigma=excluded.sigma,hits=excluded.hits,ended_bar=excluded.ended_bar,status=excluded.status,"
+           "tags=excluded.tags,features_json=excluded.features_json")
+_LE_SQL = ("INSERT OR IGNORE INTO level_events(variant,symbol,level_uid,layer,bar_time,event,details_json) VALUES(?,?,?,?,?,?,?)")
+
+
 class SqliteSink:
+    wants_levels = True
+
     def __init__(self, store, batch: int = 2000):
         self.store, self.batch = store, batch
         self._ev: list[tuple] = []
         self._bt: list[tuple] = []
+        self._lv: dict[tuple, tuple] = {}
+        self._le: list[tuple] = []
+
+    def level_updates(self, variant, symbol, rows, events):
+        for r in rows:                                   # останній стан рівня в пачці перекриває попередні
+            self._lv[(variant, symbol, r["uid"])] = (variant, symbol, r["uid"], r["layer"], r["price"], r["type"], r["sigma"],
+                                                     r["hits"], r["created_bar"], r["origin_bar"], r["ended_bar"], r["status"],
+                                                     r["kind"], _dumps(r["tags"]), _dumps(r["features"]))
+        for uid, layer, bt, name, det in events:
+            self._le.append((variant, symbol, uid, layer, bt, name, _dumps(det)))
+        if len(self._lv) + len(self._le) >= self.batch * 5:
+            self.flush()
 
     def emit(self, e: Event):
         self._ev.append((e.ts, e.variant, e.mode, e.symbol, e.tf, e.bar_time, e.trace_id, e.setup_id, e.stage,
@@ -91,6 +117,12 @@ class SqliteSink:
             self.flush()
 
     def flush(self):
+        if self._lv:
+            self.store.executemany(_LV_SQL, list(self._lv.values()))
+            self._lv = {}
+        if self._le:
+            self.store.executemany(_LE_SQL, self._le)
+            self._le = []
         if self._ev:
             self.store.executemany(f"INSERT INTO events({_EV_COLS}) VALUES({','.join('?' * 16)})", self._ev)
             self._ev = []
@@ -102,6 +134,10 @@ class SqliteSink:
 
 class JsonlSink:
     """logs/pipeline_{date}.jsonl; дата — за bar_time події (детерміновано для replay)."""
+    wants_levels = False
+
+    def level_updates(self, variant, symbol, rows, events):
+        pass
 
     def __init__(self, logs_dir: str | Path):
         self.dir = Path(logs_dir)
@@ -126,6 +162,12 @@ class JsonlSink:
 class MultiSink:
     def __init__(self, *sinks):
         self.sinks = sinks
+        self.wants_levels = any(getattr(x, "wants_levels", False) for x in sinks)
+
+    def level_updates(self, variant, symbol, rows, events):
+        for x in self.sinks:
+            if getattr(x, "wants_levels", False):
+                x.level_updates(variant, symbol, rows, events)
 
     def emit(self, e):
         for s in self.sinks:

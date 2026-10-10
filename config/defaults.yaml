@@ -1,0 +1,16 @@
+# Дефолти, що постачаються з кодом. settings.yaml ПЕРЕВИЗНАЧАЄ їх (глибоке злиття): ваші правки не губляться,
+# а нові параметри етапів з'являються самі. Усе [калібрується].
+levels:
+  eps_legacy_points: 1.5        # лише для eps_mode: points_legacy (v1)
+  rank_window_atr: 3.0          # «поруч із ціною» для ранжування рівнів: ±N·ATR_D
+  min_sigma_tradable: 0.0       # рівні слабші за це не беруть участі в ранжуванні (0 = усі)
+  confirm_hits: 2               # paranormal/gap-рівні потребують ≥ стільки ударів
+  consolidation_min_bars: 3     # проторговка: ≥ стільки барів поспіль біля рівня
+  historical_days: 90           # «історичний»: реакція на рівень через ≥ стільки днів після його появи
+  extremum_days: 30             # «екстремум на ≥ N днів»
+  wick_min_frac: 0.5            # «довгий хвіст»: хвіст ≥ частки діапазону бару
+  gap_min_atr_frac: 0.10        # гап ≥ частки ATR_D породжує рівні (межі гепа)
+  broken_ttl_days: 60           # пробитий рівень без повернення архівується через N днів
+  max_levels_per_layer: 600     # ліміт активних рівнів на шар (слабші архівуються)
+  log_touch_events: {D1: true, H1: false}   # писати touch/near_miss у level_events (H1 — дуже багато)
+  weights: {keypoint: 0.3, extremum: 0.5, tag_extra_frac: 0.25, cross_layer: 2.0}

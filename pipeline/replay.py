@@ -12,7 +12,7 @@ from data.feed import HistoryFeed
 from data.loader import load_symbol
 from data.resample import merge_sunday_into_monday
 from data.validator import validate_symbol
-from pipeline.pipeline import Pipeline
+from pipeline.pipeline import Pipeline, accepted_next_from_store, effective_stages
 from store.events import JsonlSink, MultiSink, SqliteSink
 from store.sqlite import Store
 
@@ -56,6 +56,11 @@ def run_replay(cfg: Config, symbol: str, data_dir, store: Store, date_from=None,
     if logs_dir:
         sinks.append(JsonlSink(logs_dir))
     sink = MultiSink(*sinks)
+    stages = stages or effective_stages(cfg, accepted_next_from_store(store))
+    if "S1" in stages:                         # replay перераховує рівні з початку історії → старі рядки цього варіанту стираємо
+        store.execute("DELETE FROM levels WHERE variant=? AND symbol=?", (variant, symbol))
+        store.execute("DELETE FROM level_events WHERE variant=? AND symbol=?", (variant, symbol))
+        store.commit()
     pipe = Pipeline(cfg, sink, mode="replay", variant=variant, trace_level=trace_level, stages=stages)
     idx = feed.df["M15"].index
     lo = 0 if date_from is None else int(idx.searchsorted(pd.Timestamp(date_from), side="left"))
