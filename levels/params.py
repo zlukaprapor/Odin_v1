@@ -42,6 +42,10 @@ class LevelParams:
     atr_lookback: int
     para_hi: float
     para_lo: float
+    retouch_atr_frac: float = 0.15
+    hits_cap: float = 8
+    fb_cap: float = 3
+    min_tradable: dict = field(default_factory=lambda: {"D1": 1, "H1": 2})
     use_h1: bool = True
 
     @classmethod
@@ -69,7 +73,8 @@ class LevelParams:
                    rank_window_atr=lv["rank_window_atr"], min_sigma=lv["min_sigma_tradable"],
                    log_touch=dict(lv["log_touch_events"]), weights=dict(lv["weights"]),
                    atr_n=atr["n_days"], atr_lookback=atr["lookback_max"], para_hi=atr["para_hi"], para_lo=atr["para_lo"],
-                   use_h1=use_h1)
+                   retouch_atr_frac=lv.get("retouch_atr_frac", 0.15), hits_cap=lv.get("hits_cap", 8), fb_cap=lv.get("fb_cap", 3),
+                   min_tradable=dict(lv.get("min_hits_tradable", {"D1": 1, "H1": 2})), use_h1=use_h1)
 
     def eps(self, atr_d: float | None) -> float:
         """ε у ціні. atr_frac: max(eps_min_pips·pip, eps_atr_frac·ATR_D); без ATR — мінімум."""

@@ -18,8 +18,8 @@ def sigma_parts(lv, P, eps: float) -> dict:
     extra = sum(W["tag_extra_frac"] * W[t] for t in lv.tags if t != lv.primary and t != "keypoint" and t in W)
     parts = {
         "тип:" + lv.primary: W[lv.primary],
-        "удари": W["hits"] * lv.hits_eff,
-        "хибні пробої": W["fb"] * lv.fb,
+        "удари": W["hits"] * min(lv.hits_eff, P.hits_cap),
+        "хибні пробої": W["fb"] * min(lv.fb, P.fb_cap),
         "хвіст": W["wick"] if lv.wick else 0.0,
         "інші ознаки": extra,
         "екстремум": W["extremum"] if lv.extremum else 0.0,

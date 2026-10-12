@@ -28,13 +28,15 @@ def _tf_off(layer: str) -> pd.Timedelta:
 # ---------------------------------------------------------------- Графік
 def _chart(ctx):
     cfg = ctx["cfg"]
+    st.caption("Що тут намальовано: горизонтальні лінії — це **рівні**, від яких ціна раніше розверталась. "
+               "Синя суцільна — рівень зі старшого графіка (D1), помаранчева пунктирна — з годинного (H1). "
+               "Підпис справа: ціна · шар · сила σ. Показано лише N найсильніших, що потрапляють у видиму зону.")
     c1, c2, c3, c4 = st.columns(4)
     sym = c1.selectbox("Символ", list(cfg.symbols), key="s1c_sym")
     tf = c2.selectbox("Свічки", ["H1", "D1", "M15"], key="s1c_tf")
-    nbars = c3.slider("Барів", 50, 1500, 300, key="s1c_n")
-    min_sig = c4.slider("Мін. σ (відсікає слабкі)", 0.0, 40.0, 3.0, 0.5, key="s1c_sig")
-    layers = st.multiselect("Шари рівнів", ["D1", "H1"], ["D1", "H1"], key="s1c_layers")
-    show_broken = st.checkbox("Показувати пробиті/плаваючі", False, key="s1c_broken")
+    nbars = c3.slider("Скільки барів показати", 50, 1500, 250, key="s1c_n")
+    topn = c4.slider("Скільки ліній показати", 3, 40, 12, key="s1c_top")
+    layers = st.multiselect("Які рівні показувати", ["D1", "H1"], ["D1", "H1"], key="s1c_layers")
     p = csv_path(ctx["data_dir"], sym, tf)
     if not p.exists():
         st.info(f"Немає {p.name} у теці даних."); return
@@ -44,44 +46,31 @@ def _chart(ctx):
         st.error("Потрібен plotly:  pip install plotly"); return
     df = _candles(str(p), os.stat(p).st_mtime).iloc[-nbars:]
     start, end = df.index[0], df.index[-1] + _tf_off(tf)
-    lv = db.q(ctx["db"], "SELECT uid, layer, price, type, sigma, hits, created_bar, ended_bar, status, tags, features_json FROM levels "
-                         "WHERE variant='base' AND symbol=? AND sigma>=?", (sym, min_sig))
+    lo, hi = float(df["low"].min()), float(df["high"].max())
+    pad = (hi - lo) * 0.05
+    lv = db.q(ctx["db"], "SELECT uid, layer, price, type, sigma, hits, created_bar, status, features_json FROM levels "
+                         "WHERE variant='base' AND symbol=? AND status='active' AND price BETWEEN ? AND ?", (sym, lo - pad, hi + pad))
     if lv.empty:
-        st.info("Для цього символу в БД ще немає рівнів. Натисніть кнопку нижче або запустіть: "
-                f"python main.py replay --symbol {sym} --stages S0,S1")
-        if st.button("Порахувати рівні зараз (replay S0+S1, повна історія)", key="s1c_run"):
-            from pipeline.replay import run_replay
-            s = Store(ctx["db"])
-            with st.spinner("Рахую рівні…"):
-                r = run_replay(cfg, sym, ctx["data_dir"], s, stages=["S0", "S1"], trace_level="setups")
-            s.close()
-            st.success(f"Готово: {r.bars} барів за {r.elapsed_sec:.0f} с. Оновіть сторінку (R).")
+        st.info("Для цього символу в БД ще немає рівнів. Запустіть у терміналі: "
+                f"python main.py replay --symbol {sym} --from 2025-01-01 --stages S0,S1")
         return
     lv = lv[lv["layer"].isin(layers)]
-    if not show_broken:
-        lv = lv[lv["status"] == "active"] if False else lv[lv["status"].isin(["active", "archived"])]
-    lv = lv.assign(x0=[pd.to_datetime(c, format="%Y.%m.%dT%H:%M") + _tf_off(l) for c, l in zip(lv["created_bar"], lv["layer"])],
-                   x1=[pd.to_datetime(e, format="%Y.%m.%dT%H:%M") if isinstance(e, str) else None for e in lv["ended_bar"]])
-    lv = lv[(lv["x0"] <= end) & (lv["x1"].isna() | (lv["x1"] >= start))]
-    lv = lv.sort_values("sigma", ascending=False).head(80)
+    lv = lv.assign(x0=[pd.to_datetime(c, format="%Y.%m.%dT%H:%M") + _tf_off(l) for c, l in zip(lv["created_bar"], lv["layer"])])
+    lv = lv[lv["x0"] <= end].sort_values("sigma", ascending=False).head(topn)
     fig = go.Figure(go.Candlestick(x=df.index, open=df["open"], high=df["high"], low=df["low"], close=df["close"],
                                    name=f"{sym} {tf}", increasing_line_color="#26a69a", decreasing_line_color="#ef5350"))
-    hx, hy, ht = [], [], []
     for r in lv.itertuples():
-        xa, xb = max(r.x0, start), (r.x1 if pd.notna(r.x1) else end)
-        w = 1 + min(r.sigma / 6.0, 4)
-        fig.add_shape(type="line", x0=xa, x1=xb, y0=r.price, y1=r.price,
-                      line=dict(color=COLORS.get(r.type, "#999"), width=w, dash="solid" if r.layer == "D1" else "dot"))
+        col, dash, w = ("#1f4e9c", "solid", 2.2) if r.layer == "D1" else ("#e07b00", "dash", 1.5)
         f = json.loads(r.features_json or "{}")
-        parts = "<br>".join(f"{k}: {v:.2f}" for k, v in f.get("sigma_parts", {}).items() if v)
-        hx.append(xb); hy.append(r.price)
-        ht.append(f"<b>{r.layer} {r.type}</b> σ={r.sigma:.1f}<br>удари {r.hits}, стан {r.status}<br>{parts}")
-    fig.add_trace(go.Scatter(x=hx, y=hy, mode="markers", marker=dict(size=9, opacity=0.01), hovertext=ht, hoverinfo="text", showlegend=False))
-    fig.update_layout(height=620, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10))
+        parts = " · ".join(f"{k.replace('тип:', '')} {v:.1f}" for k, v in f.get("sigma_parts", {}).items() if v)
+        fig.add_shape(type="line", x0=max(r.x0, start), x1=end, y0=r.price, y1=r.price, line=dict(color=col, width=w, dash=dash))
+        fig.add_annotation(x=end, y=r.price, xanchor="left", showarrow=False, font=dict(size=11, color=col),
+                           text=f"{r.price:g} · {r.layer} · σ{r.sigma:.0f}", hovertext=f"{r.type}; удари {r.hits}; {parts}")
+    fig.update_layout(height=640, xaxis_rangeslider_visible=False, margin=dict(l=10, r=130, t=30, b=10), showlegend=False,
+                      yaxis=dict(range=[lo - pad, hi + pad]))
     st.plotly_chart(fig, use_container_width=True)
-    leg = " · ".join(f"<span style='color:{c}'>■</span> {t}" for t, c in COLORS.items())
-    st.markdown(leg + "  ·  суцільна лінія = D1, крапкова = H1, товщина = σ", unsafe_allow_html=True)
-    st.caption("Рівень малюється з моменту, коли він став ВІДОМИМ (закриття бару підтвердження), а не з моменту екстремуму — без заднього числа.")
+    st.caption("Лінія починається з моменту, коли рівень став відомим (закриття бару підтвердження), а не з моменту екстремуму. "
+               "Наведіть курсор на підпис — побачите тип рівня і з чого складається σ.")
 
 
 # ---------------------------------------------------------------- Level Lab

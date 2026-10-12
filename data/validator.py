@@ -13,6 +13,9 @@ from data.loader import COLUMNS, NUM, csv_path
 from data.resample import compare_d1, h1_to_d1
 
 
+SESSION_BREAK_SEC = 3 * 3600      # щоденна торгова перерва (напр. золото ~2 год) — не розрив даних
+
+
 @dataclass
 class Issue:
     level: str          # error | warn | info
@@ -96,7 +99,7 @@ def validate_frame(df: pd.DataFrame, tf: str, spec: SymbolSpec, symbol: str,
         w = idx[:-1].weekday.to_numpy()
         days = (idx[1:].floor("D") - idx[:-1].floor("D")).days.to_numpy()
         spans_weekend = (w <= 5) & (w + days >= 5)
-        big = (gaps > max_gap_bars * step) & ~spans_weekend
+        big = (gaps > max(max_gap_bars * step, SESSION_BREAK_SEC)) & ~spans_weekend
         if big.any():
             rep.add("warn", "DATA_GAP", f"Розрив > {max_gap_bars}·{tf} у робочі дні (свята/пропуски)",
                     int(big.sum()), idx[:-1][big][:5])

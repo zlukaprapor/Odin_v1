@@ -78,12 +78,12 @@ def s0_data(view, barrier, spec, cfg: Config) -> ModuleResult:
     gap_ok, gap_val = True, 0.0
     if i > 0:
         gap_val = (f.ns["M15"][i] - f.ns["M15"][i - 1]) / 1e9
-        max_gap = cfg.get("data.max_gap_bars", 4) * TF_SECONDS["M15"]
+        max_gap = max(cfg.get("data.max_gap_bars", 4) * TF_SECONDS["M15"], cfg.get("data.session_break_max_sec", 10800))
         prev = view.feed.df["M15"].index[i - 1]
         cur = view.t_open
         weekend = (prev.weekday() <= 5) and (prev.weekday() + (cur.floor("D") - prev.floor("D")).days >= 5)
         gap_ok = bool(gap_val <= max_gap or weekend)
-    checks.append({"name": "no_large_gap", "value": gap_val, "threshold": f"≤ {cfg.get('data.max_gap_bars', 4)}·M15 (окрім вихідних)", "passed": gap_ok})
+    checks.append({"name": "no_large_gap", "value": gap_val, "threshold": f"≤ {cfg.get('data.max_gap_bars', 4)}·M15 або ≤ 3 год (перерва сесії), окрім вихідних", "passed": gap_ok})
     checks.append({"name": "htf_barrier", "value": "ok" if barrier.ok else barrier.detail,
                    "threshold": "H1 і D1 містять усі закриті бари", "passed": barrier.ok, "warmup": barrier.warmup})
     inputs = {"close": float(c), "spread_pts": int(f.spread[i]), "spread_pips": round(spec.points_to_pips(float(f.spread[i])), 2),

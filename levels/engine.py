@@ -58,7 +58,8 @@ class Level:
         return (not self.has_fractal) and self.hits_eff < P.confirm_hits
 
     def tradable(self, P) -> bool:
-        return self.status == "active" and not self.needs_confirm(P)
+        return (self.status == "active" and not self.needs_confirm(P)
+                and self.hits_eff >= P.min_tradable.get(self.layer, 1))
 
     def snapshot(self) -> tuple:
         return (self.layer, self.uid, round(self.price, 8), self.status, self.hits, self.near, self.fb, self.pierce,
@@ -140,8 +141,21 @@ class LayerEngine:
         bisect.insort(self.prices, (price, lv.seq))
         return lv
 
+    def _away(self, lv: Level, arr, i: int, since: int) -> bool:
+        """Чи відходила ціна від рівня на ≥ retouch_atr_frac·ATR_D між барами since і i? (інакше це той самий «візит»)"""
+        if since < 0 or i - since > 200:
+            return True
+        lo = since + 1
+        if lo >= i:
+            return False
+        atr = self.cur_atr
+        R = self.P.retouch_atr_frac * atr if atr is not None and atr == atr else 10 * self.P.pip
+        if lv.side < 0:
+            return bool(np.any(arr.h[lo:i] <= lv.price - R))
+        return bool(np.any(arr.l[lo:i] >= lv.price + R))
+
     # ---------------- A. взаємодія ----------------
-    def _interact(self, lv: Level, i, ns, o, h, l, c, eps, nm):
+    def _interact(self, lv: Level, i, ns, o, h, l, c, eps, nm, arr):
         L, s = lv.price, lv.side
         if s < 0:
             zone, pierce = h >= L - eps, h > L + eps
@@ -154,7 +168,7 @@ class LayerEngine:
         if not zone:
             lv.cur_cons = 0
             if near:
-                if lv.last_near_i != i - 1:
+                if lv.last_near_i != i - 1 and self._away(lv, arr, i, max(lv.last_touch_i, lv.last_near_i)):
                     lv.near += 1
                     lv.last_activity_ns = ns
                     self._ev(lv, ns, "near_miss")
@@ -173,11 +187,14 @@ class LayerEngine:
             self._retag(lv, ns)
             self._touch_dirty(lv)
             return
-        consecutive = lv.last_touch_i == i - 1                  # поспіль = той самий «удар» (проторговка)
+        consecutive = lv.last_touch_i == i - 1                  # поспіль = той самий «візит» (проторговка)
+        new_visit = False
         if consecutive:
             lv.cur_cons += 1
         else:
-            lv.hits += 1
+            new_visit = self._away(lv, arr, i, lv.last_touch_i)  # новий удар лише після помітного відходу від рівня
+            if new_visit:
+                lv.hits += 1
             lv.cur_cons = 1
         lv.max_cons = max(lv.max_cons, lv.cur_cons)
         lv.last_touch_i = i
@@ -187,7 +204,8 @@ class LayerEngine:
         if pierce:
             lv.pierce += 1
             if back:                                            # ХИБНИЙ ПРОБІЙ: виколов за ε і закрився назад
-                lv.fb += 1
+                if new_visit or consecutive is False and lv.hits == 1:
+                    lv.fb += 1
                 self._ev(lv, ns, "fb", depth=(h - L) if s < 0 else (L - l))
             else:                                               # виколов, закрився у смузі між L і L±ε
                 ambiguous = True
@@ -209,24 +227,17 @@ class LayerEngine:
 
     # ---------------- B/C. нові рівні ----------------
     def _retro_hits(self, lv: Level, j: int, i: int, arr, eps: float):
-        nm = self.P.near_miss_mult * eps
+        """Бари j+1..i, що підтверджують фрактал, — це той самий візит до рівня: лише проторговка, без нових ударів."""
+        lv.last_touch_i = j
         for t in range(j + 1, i + 1):
             ext = arr.h[t] if lv.side < 0 else arr.l[t]
-            gap = (lv.price - ext) if lv.side < 0 else (ext - lv.price)        # >0: екстремум не дійшов до рівня
-            if gap <= eps:
-                if lv.last_touch_i == t - 1:
-                    lv.cur_cons += 1
-                else:
-                    lv.hits += 1
-                    lv.cur_cons = 1
+            gap = (lv.price - ext) if lv.side < 0 else (ext - lv.price)
+            if gap <= eps and lv.last_touch_i == t - 1:
+                lv.cur_cons += 1
                 lv.max_cons = max(lv.max_cons, lv.cur_cons)
                 lv.last_touch_i = t
             else:
-                lv.cur_cons = 0
-                if gap <= nm and lv.last_near_i != t - 1:
-                    lv.near += 1
-                if gap <= nm:
-                    lv.last_near_i = t
+                break
 
     def _keypoint(self, kind: str, j: int, i: int, arr, eps: float):
         price = arr.h[j] if kind == "H" else arr.l[j]
@@ -311,13 +322,14 @@ class LayerEngine:
         ns = int(arr.ns[i])
         o, h, l, c = float(arr.o[i]), float(arr.h[i]), float(arr.l[i]), float(arr.c[i])
         self.last_eps = eps
+        self.cur_atr = atr_d
         # A
         if self.prices:
             nm = P.near_miss_mult * eps
             a = bisect.bisect_left(self.prices, (l - nm, -1))
             b = bisect.bisect_right(self.prices, (h + nm, 1 << 60))
             for _, seq in list(self.prices[a:b]):
-                self._interact(self.levels[seq], i, ns, o, h, l, c, eps, nm)
+                self._interact(self.levels[seq], i, ns, o, h, l, c, eps, nm, arr)
         # B
         k, j = self.k, i - self.k
         if j >= k:

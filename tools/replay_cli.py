@@ -25,22 +25,33 @@ def main(argv=None) -> int:
     ap.add_argument("--trace-level", choices=["funnel", "setups", "full"], default=None)
     ap.add_argument("--no-jsonl", action="store_true")
     ap.add_argument("--no-validate", action="store_true")
+    ap.add_argument("--profile", action="store_true", help="показати, на що йде час (для оптимізації)")
     a = ap.parse_args(argv)
     cfg = load_config(resolve_config(a.config))
     data_dir = resolve_path(a.data_dir or cfg.get("paths.data_dir"))
     store = Store(resolve_path(a.db or cfg.get("paths.db")))
     stages = a.stages.split(",") if a.stages else None
+    import cProfile, pstats
+    prof = cProfile.Profile() if a.profile else None
     try:
+        if prof:
+            prof.enable()
         st = run_replay(cfg, a.symbol, data_dir, store, a.date_from, a.date_to, a.variant, stages,
                         a.trace_level or "setups", None if a.no_jsonl else resolve_path(cfg.get("paths.logs_dir")),
                         validate=not a.no_validate)
     except (DataValidationError, DataError) as e:
         print(f"ЗУПИНКА (дані): {e}", file=sys.stderr)
         return 2
+    finally:
+        if prof:
+            prof.disable()
     print(f"{st.symbol}: {st.bars} барів, помилок даних: {st.errors}, {st.elapsed_sec:.1f}с "
           f"({st.bars / max(st.elapsed_sec, 1e-9):.0f} бар/с); неділь злито: {st.d1_sunday_merges}; config {cfg.version}")
     for w in st.warnings:
         print("  ⚠", w)
+    if prof:
+        print("\n=== ПРОФІЛЬ (скопіюйте все нижче) ===")
+        pstats.Stats(prof).sort_stats("cumulative").print_stats(28)
     return 0
 
 
